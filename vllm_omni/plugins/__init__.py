@@ -77,6 +77,13 @@ def load_omni_general_plugins() -> None:
     for func in plugins.values():
         func()
 
+    from vllm_omni.plugins.live_runtime import is_live_runtime_enabled
+
+    if is_live_runtime_enabled():
+        from vllm_omni.plugins.builtin_live_reload import register_builtin_live_reload
+
+        register_builtin_live_reload()
+
 
 __all__ = [
     "load_omni_general_plugins",

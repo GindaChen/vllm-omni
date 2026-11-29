@@ -542,6 +542,10 @@ class DiffusionWorker:
             # allowed to initialize in this process.
             self.shutdown()
             raise
+        from vllm_omni.plugins.live_runtime import bind_stage_rpcs, is_live_runtime_enabled
+
+        if is_live_runtime_enabled():
+            bind_stage_rpcs(self)
         logger.info(f"Worker {self.rank}: Initialization complete.")
 
     def _init_weight_transfer_engine(self) -> None:
