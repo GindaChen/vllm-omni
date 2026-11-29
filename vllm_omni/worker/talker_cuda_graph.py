@@ -14,6 +14,8 @@ import torch
 from vllm.config import CUDAGraphMode
 from vllm.logger import init_logger
 
+from vllm_omni.cudagraph.templates import create_cuda_graph, finalize_cuda_graph
+
 logger = init_logger(__name__)
 NARROW_STATS: dict[str, int] = {}
 
@@ -115,6 +117,15 @@ class CUDANarrowStep:
     eager_calls: int = 0
     captures: int = 0
     replays: int = 0
+    keep_graph: bool = False
+
+    def recapture_cuda_graphs(self) -> int:
+        """Discard cached CUDA graphs and failure markers so subsequent calls recapture."""
+        cleared = len(self.graphs)
+        self.graphs.clear()
+        self.capture_failures.clear()
+        self.capture_failure_reasons.clear()
+        return cleared
 
     def select(self, frame: int) -> None:
         if not 0 <= frame < self.frames:
@@ -160,9 +171,10 @@ class CUDANarrowStep:
                 finally:
                     current.wait_stream(stream)
                 restore(initial)
-                graph = torch.cuda.CUDAGraph()
+                graph, needs_instantiate = create_cuda_graph(keep_graph=self.keep_graph)
                 with torch.cuda.graph(graph):
                     output = forward()
+                finalize_cuda_graph(graph, needs_instantiate)
             finally:
                 restore(initial)
             captured = self.graphs[graph_key] = _CapturedCall(graph, output, keepalive=(forward, snapshot, restore))
@@ -243,13 +255,14 @@ class CUDANarrowStep:
                 restore(initial)
             if capture_error is None:
                 try:
-                    graph = torch.cuda.CUDAGraph()
+                    graph, needs_instantiate = create_cuda_graph(keep_graph=self.keep_graph)
                     # Register generators before entering the capture window.
                     for generator in generators:
                         if generator is not None:
                             graph.register_generator_state(generator)
                     with torch.cuda.graph(graph):
                         output = forward_frames()
+                    finalize_cuda_graph(graph, needs_instantiate)
                 except Exception as exc:
                     capture_error = exc
                 finally:
