@@ -343,6 +343,11 @@ class OmniGPUWorkerBase(GPUWorker):
 
             self.profiler = CudaProfilerWrapper(profiler_config)
 
+        from vllm_omni.plugins.live_runtime import bind_stage_rpcs, is_live_runtime_enabled
+
+        if is_live_runtime_enabled():
+            bind_stage_rpcs(self)
+
     def profile(
         self,
         is_start: bool = True,
