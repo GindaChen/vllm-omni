@@ -9,6 +9,8 @@ from vllm.logger import init_logger
 from vllm.v1.worker.encoder_cudagraph import EncoderCudaGraphManager
 from vllm.v1.worker.encoder_cudagraph_defs import EncoderItemSpec
 
+from vllm_omni.cudagraph.templates import create_cuda_graph, finalize_cuda_graph
+
 logger = init_logger(__name__)
 
 
@@ -24,8 +26,9 @@ class SingleReplayEncoderCudaGraphManager(EncoderCudaGraphManager):
     opt in by setting ``encoder_cudagraph_single_replay``.
     """
 
-    def __init__(self, vllm_config, device: torch.device, dtype: torch.dtype, model):
+    def __init__(self, vllm_config, device: torch.device, dtype: torch.dtype, model, *, keep_graph: bool = False):
         super().__init__(vllm_config, device, dtype, model)
+        self.keep_graph: bool = keep_graph
         # Upstream regenerates a path that has its own minimum budget from the
         # maximum of an explicit encoder_cudagraph_token_budgets only; a model
         # may derive that path's budgets from the whole list instead.
@@ -116,3 +119,19 @@ class SingleReplayEncoderCudaGraphManager(EncoderCudaGraphManager):
                 stats["hit_rate"] * 100,
             )
         return [dest[i] for i in indices]
+
+    def _create_capture_graph(self) -> tuple[torch.cuda.CUDAGraph, bool]:
+        """Allocate a CUDA graph honoring ``self.keep_graph``."""
+        return create_cuda_graph(keep_graph=self.keep_graph)
+
+    def _finalize_capture_graph(self, graph: torch.cuda.CUDAGraph, needs_instantiate: bool) -> None:
+        """Instantiate a captured graph when template retention deferred instantiation."""
+        finalize_cuda_graph(graph, needs_instantiate)
+
+    def recapture_cuda_graphs(self, graph_pool: Any = None, *, recapture: bool = True) -> int:
+        """Discard cached per-path budget graphs and optionally recapture them."""
+        cleared = sum(len(graphs) for graphs in self.budget_graphs.values())
+        self.budget_graphs.clear()
+        if recapture:
+            self.capture(graph_pool=graph_pool)
+        return cleared
